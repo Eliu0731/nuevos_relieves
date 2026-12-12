@@ -64,6 +64,27 @@ def _municipios(provincia):
         print("  municipios omitido:", repr(e)[:90]); return []
 
 
+def _sede(nombre, pg_u, gn, T):
+    """Asentamiento (cabecera) de un municipio: (x, y UTM, es_capital_provincial) o None. Prioriza el poblado de GeoNames con el mismo nombre;
+    si no, la «Zona Urbana» (ADM4) ajustada al poblado cercano cuyo nombre forma parte del municipio."""
+    from shapely.geometry import Point
+    nn = _norm(nombre); zona = pg_u.buffer(200); pob, urb = [], []
+    for r in gn:
+        n_ = _norm(r[1].replace("(Zona Urbana)", ""))
+        if r[6] == "P" or (r[7] == "ADM4" and "Zona Urbana" in r[1]):
+            x, y = T.transform(float(r[5]), float(r[4]))
+            if not zona.contains(Point(x, y)): continue
+            (urb if r[6] != "P" else pob).append((n_, x, y, r[7], int(r[14] or 0)))
+    for n_, x, y, fc, _p in pob:
+        if n_ == nn: return x, y, fc == "PPLA"
+    for n_, x, y, fc, _p in urb:
+        if n_ == nn:
+            cerca = [(math.hypot(x - xx, y - yy), xx, yy) for n2, xx, yy, f2, p2 in pob if n2 and n2 in nn and math.hypot(x - xx, y - yy) < 1500]
+            if cerca: _, xx, yy = min(cerca); return xx, yy, False
+            return x, y, False
+    return None
+
+
 def _cimas(gn, P, px, n, sep_m, ancho_img, alto_img):
     from pyproj import Transformer
     T = Transformer.from_crs(4326, rt.EPSG, always_xy=True); cand = []; h, w = P["z0"].shape
@@ -304,32 +325,31 @@ def generar_render_rotulado(provincia, salida=None, trabajo="trabajo_rotulado", 
             _txt(dr, (cx + dx, cy + dy), nm, fo, AGUA_TXT, halo=halo, hw=hw)
             dr.rectangle([cx - 11 * k, cy - 4 * k, cx + 11 * k, cy + 4 * k], fill=(36, 44, 70), outline=(252, 250, 244), width=max(1, int(1.6 * k)))
 
-    # ---- pueblos ----
-    if n_pueblos:
-        sel = []; sep = 1800 * ppm
-        for q in rt._candidatos(gn, P):
-            if len(sel) >= n_pueblos: break
-            cx, cy = px(q[3], q[4])
-            if all(math.hypot(cx - px(s[3], s[4])[0], cy - px(s[3], s[4])[1]) > sep for s in sel): sel.append(q)
-        for i, (nom, pop, fc, x, y) in enumerate(sel):
-            cx, cy = px(x, y)
-            cap, tam_, tipo, rd = (True, 48, "B", 7.5) if fc.startswith("PPLA") and i == 0 else (False, 38, "R", 5.5) if i < 6 else (False, 31, "R", 4.6) if i < 16 else (False, 26, "R", 3.8)
-            fo = _f(tipo, tam_ * k); rd *= k; w_ = _ancho(dr, nom, fo)
-            r_ = poner(cx, cy, w_, fo.size * 1.1, [(rd + 7 * k, -fo.size * 0.62), (-rd - 7 * k - w_, -fo.size * 0.62), (-w_ / 2, -rd - 8 * k - fo.size * 1.05), (-w_ / 2, rd + 6 * k)])
-            if not r_: continue
-            dx, dy, rect = r_; ocup.append((min(rect[0], cx - rd), rect[1], max(rect[2], cx + rd), rect[3]))
-            _txt(dr, (cx + dx, cy + dy), nom, fo, TINTA, halo=halo, hw=hw)
-            dr.ellipse([cx - rd, cy - rd, cx + rd, cy + rd], fill=(252, 250, 244), outline=TINTA, width=max(1, int(1.8 * k)))
-            if cap: dr.ellipse([cx - rd * 0.38, cy - rd * 0.38, cx + rd * 0.38, cy + rd * 0.38], fill=TINTA)
-
-    # ---- municipios (sans en mayúsculas espaciadas: tercera tipografía, distinta de pueblos y cimas) ----
+    # ---- municipios: nombre en sans (mayúsculas espaciadas) pegado al punto de su asentamiento (cabecera); si no se localiza, flotando dentro del polígono ----
+    sedes = []                                                            # (nombre normalizado, x UTM, y UTM) para no repetir el mismo nombre como pueblo
     if municipios:
         import shapely
         from shapely.geometry import box, Point
         COL_M = (62, 58, 50)
         for nm, pg_u in _municipios(provincia):
             try:
-                pg = shapely.transform(pg_u, lambda c_: np.column_stack(px(c_[:, 0], c_[:, 1])))
+                sede = _sede(nm, pg_u, gn, T)
+                if sede:
+                    sx, sy, es_cap = sede; cx, cy = px(sx, sy); sedes.append((_norm(nm), sx, sy))
+                    if not (0 <= cx < W and 0 <= cy < H and mask[int(cy), int(cx)]): sede = None
+                if sede:
+                    hecho = False
+                    for t_ in (42, 36, 30, 25):
+                        fo = _f("SansM", t_ * k); tr_ = 5 * k; w_ = _ancho(dr, nm, fo, tr_); h_ = fo.size * 1.15; rd = 7.5 * k if es_cap else 6 * k
+                        r_ = poner(cx, cy, w_, h_, [(rd + 8 * k, -h_ * 0.55), (-rd - 8 * k - w_, -h_ * 0.55), (-w_ / 2, -rd - 8 * k - h_), (-w_ / 2, rd + 6 * k)], margen=4)
+                        if not r_: continue
+                        dx, dy, rect = r_; ocup.append((min(rect[0], cx - rd), rect[1], max(rect[2], cx + rd), rect[3]))
+                        _txt(dr, (cx + dx, cy + dy), nm, fo, COL_M, tr=tr_, halo=halo, hw=hw)
+                        dr.ellipse([cx - rd, cy - rd, cx + rd, cy + rd], fill=(252, 250, 244), outline=TINTA, width=max(1, int(1.8 * k)))
+                        if es_cap: dr.ellipse([cx - rd * 0.38, cy - rd * 0.38, cx + rd * 0.38, cy + rd * 0.38], fill=TINTA)
+                        hecho = True; break
+                    if hecho: continue
+                pg = shapely.transform(pg_u, lambda c_: np.column_stack(px(c_[:, 0], c_[:, 1])))                 # sin asentamiento localizado: rótulo flotante dentro del municipio
                 if pg.geom_type == "MultiPolygon": pg = max(pg.geoms, key=lambda g_: g_.area)
                 if not pg.is_valid: pg = pg.buffer(0)
                 x0_, y0_, x1_, y1_ = pg.bounds; paso_ = 26 * k; pts = []
@@ -355,6 +375,25 @@ def generar_render_rotulado(provincia, salida=None, trabajo="trabajo_rotulado", 
                     if hecho: break
             except Exception as e:
                 print("  municipio omitido:", nm, repr(e)[:80])
+
+    # ---- pueblos ----
+    if n_pueblos:
+        sel = []; sep = 1800 * ppm
+        for q in rt._candidatos(gn, P):
+            if len(sel) >= n_pueblos: break
+            cx, cy = px(q[3], q[4])
+            if any(_norm(q[0]) in sn_ and math.hypot(q[3] - sx_, q[4] - sy_) < 4000 for sn_, sx_, sy_ in sedes): continue          # ya rotulado como municipio
+            if all(math.hypot(cx - px(s[3], s[4])[0], cy - px(s[3], s[4])[1]) > sep for s in sel): sel.append(q)
+        for i, (nom, pop, fc, x, y) in enumerate(sel):
+            cx, cy = px(x, y)
+            cap, tam_, tipo, rd = (True, 48, "B", 7.5) if fc.startswith("PPLA") and i == 0 else (False, 38, "R", 5.5) if i < 6 else (False, 31, "R", 4.6) if i < 16 else (False, 26, "R", 3.8)
+            fo = _f(tipo, tam_ * k); rd *= k; w_ = _ancho(dr, nom, fo)
+            r_ = poner(cx, cy, w_, fo.size * 1.1, [(rd + 7 * k, -fo.size * 0.62), (-rd - 7 * k - w_, -fo.size * 0.62), (-w_ / 2, -rd - 8 * k - fo.size * 1.05), (-w_ / 2, rd + 6 * k)])
+            if not r_: continue
+            dx, dy, rect = r_; ocup.append((min(rect[0], cx - rd), rect[1], max(rect[2], cx + rd), rect[3]))
+            _txt(dr, (cx + dx, cy + dy), nom, fo, TINTA, halo=halo, hw=hw)
+            dr.ellipse([cx - rd, cy - rd, cx + rd, cy + rd], fill=(252, 250, 244), outline=TINTA, width=max(1, int(1.8 * k)))
+            if cap: dr.ellipse([cx - rd * 0.38, cy - rd * 0.38, cx + rd * 0.38, cy + rd * 0.38], fill=TINTA)
 
     # ---- cimas (cursiva + altitud debajo; las tres más altas, más grandes) ----
     if n_cimas:
