@@ -1,5 +1,7 @@
 # nuevos_relieves
 
+[![Abrir en Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/Eliu0731/nuevos_relieves/blob/main/relieve_limpio_colab.ipynb)
+
 Relieve de provincias de la República Dominicana con **estética limpia**: render de Blender (Cycles) del relieve flotando sobre
 un suelo gris claro con sombra larga y suave, y encima rótulos jerárquicos, título, escala y fuentes.
 
@@ -29,4 +31,4 @@ El render de Blender se guarda en la carpeta de trabajo: con `reutilizar_render=
 - Las presas que GeoNames y OSM no nombran se añaden a mano en `PRESAS_RD` (nombre, lon, lat); las erratas de GeoNames, en `NOMBRES_FIX`.
 - OpenStreetMap (vía OpenFreeMap) nombra pocos ríos por provincia y casi ningún arroyo.
 - Datos: GeoNames, OpenStreetMap, Copernicus GLO-30, límites del IGN (DPA 2023).
-- Aún no hay cuaderno de Colab para este estilo.
+- Cuaderno de Colab: `relieve_limpio_colab.ipynb` (instala Blender y genera la provincia que elijas).
