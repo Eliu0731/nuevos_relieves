@@ -10,7 +10,7 @@ un suelo gris claro con sombra larga y suave, y encima rótulos jerárquicos, t�
 ## Qué incluye
 - Relieve hipsométrico (verde oliva → arena → ocre → cumbres gris-lila) con sombra larga.
 - **Pueblos** (la capital en negrita y mayor; tres tamaños más según rango), **cimas** en cursiva con su altitud (las tres más altas, mayores),
-  **ríos** con nombre a lo largo del cauce y **presas / embalses** (OpenStreetMap + presas conocidas).
+  **ríos** con nombre a lo largo del cauce, **presas / embalses** (OpenStreetMap + presas conocidas) y **municipios** (mayúsculas espaciadas en sans, tercera tipografía; `municipios=False` los quita).
 - Bloque de título en el rincón más libre: «PROVINCIA DE», nombre, subtítulo, barra de escala, denominador y fuentes.
 
 ## Uso

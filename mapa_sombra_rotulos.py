@@ -47,6 +47,23 @@ def _mapa_px(P, alfa_png):
     return px, (sx + sy) / 2 / P["cs"]                         # px por metro
 
 
+def _municipios(provincia):
+    """Municipios (nombre en mayúsculas, polígono en UTM) de la provincia, con los límites oficiales incluidos en el repo. [] si no se encuentra."""
+    from pyogrio import raw as pr
+    from shapely import wkb as _wkb
+    try:
+        m, _, _, c = pr.read(os.path.join(AQUI, "provincias.gpkg"), force_2d=True); f = list(m["fields"])
+        nombres = {_norm(x) for x in str(provincia).split("+")}
+        cods = {str(c[f.index("PROV")][i]) for i, v in enumerate(c[f.index("TOPONIMIA")]) if _norm(v) in nombres}
+        m, _, g, c = pr.read(os.path.join(AQUI, "municipios.gpkg"), force_2d=True); f = list(m["fields"]); out = []
+        if str(m.get("crs")) and "32619" not in str(m.get("crs")): return []
+        for i, p in enumerate(c[f.index("PROV")]):
+            if str(p) in cods and g[i] is not None: out.append((str(c[f.index("TOPONIMIA")][i]).upper(), _wkb.loads(bytes(g[i]))))
+        return out
+    except Exception as e:
+        print("  municipios omitido:", repr(e)[:90]); return []
+
+
 def _cimas(gn, P, px, n, sep_m, ancho_img, alto_img):
     from pyproj import Transformer
     T = Transformer.from_crs(4326, rt.EPSG, always_xy=True); cand = []; h, w = P["z0"].shape
@@ -163,9 +180,9 @@ def _etiqueta_recta(w, seg, mask, ocup, paso=6, tol=0.10, off=0.0):
 
 
 def generar_render_rotulado(provincia, salida=None, trabajo="trabajo_rotulado", dem=None, limites=None, blender="bpy", paleta="limpia", ancho_render=3200, muestras=16,
-                            n_pueblos=30, n_cimas=26, n_rios=10, n_arroyos=6, presas=True, tam=1.0, titulo=None, kicker="PROVINCIA DE", subtitulo="República Dominicana",
+                            n_pueblos=30, n_cimas=26, n_rios=10, n_arroyos=6, presas=True, municipios=True, tam=1.0, titulo=None, kicker="PROVINCIA DE", subtitulo="República Dominicana",
                             fuentes="GeoNames.org, OpenStreetMap, Copernicus GLO-30 DEM, IGN", reutilizar_render=True, mostrar=False, **kw):
-    """Render con sombra larga (paleta `paleta`, por defecto «limpia») + rótulos jerárquicos. n_pueblos / n_cimas / n_rios: cuántos (0 = ninguno).
+    """Render con sombra larga (paleta `paleta`, por defecto «limpia») + rótulos jerárquicos. n_pueblos / n_cimas / n_rios: cuántos (0 = ninguno). municipios: rotula los municipios (mayúsculas espaciadas, tercera tipografía).
     presas: rotula y pinta embalses (OpenStreetMap + presas conocidas + GeoNames DAM). tam: multiplica el tamaño de todos los rótulos. kw va a generar_render_hipso."""
     from pyproj import Transformer
     P = mh._preparar(provincia, trabajo, dem, limites); slug = P["slug"]
@@ -304,6 +321,40 @@ def generar_render_rotulado(provincia, salida=None, trabajo="trabajo_rotulado", 
             _txt(dr, (cx + dx, cy + dy), nom, fo, TINTA, halo=halo, hw=hw)
             dr.ellipse([cx - rd, cy - rd, cx + rd, cy + rd], fill=(252, 250, 244), outline=TINTA, width=max(1, int(1.8 * k)))
             if cap: dr.ellipse([cx - rd * 0.38, cy - rd * 0.38, cx + rd * 0.38, cy + rd * 0.38], fill=TINTA)
+
+    # ---- municipios (sans en mayúsculas espaciadas: tercera tipografía, distinta de pueblos y cimas) ----
+    if municipios:
+        import shapely
+        from shapely.geometry import box, Point
+        COL_M = (62, 58, 50)
+        for nm, pg_u in _municipios(provincia):
+            try:
+                pg = shapely.transform(pg_u, lambda c_: np.column_stack(px(c_[:, 0], c_[:, 1])))
+                if pg.geom_type == "MultiPolygon": pg = max(pg.geoms, key=lambda g_: g_.area)
+                if not pg.is_valid: pg = pg.buffer(0)
+                x0_, y0_, x1_, y1_ = pg.bounds; paso_ = 26 * k; pts = []
+                for yy in np.arange(y0_ + paso_, y1_, paso_):
+                    for xx in np.arange(x0_ + paso_, x1_, paso_):
+                        p_ = Point(xx, yy)
+                        if pg.contains(p_): pts.append((pg.exterior.distance(p_), xx, yy))
+                pts.sort(reverse=True); pts = pts[:400]
+                palabras = nm.split(); mitad = max(1, len(palabras) // 2)
+                formas = [([nm], t_) for t_ in (46, 40, 34, 29, 24)]
+                if len(palabras) > 1: formas += [([" ".join(palabras[:mitad]), " ".join(palabras[mitad:])], t_) for t_ in (38, 33, 28, 23)]
+                hecho = False
+                for lineas, t_ in formas:
+                    fo = _f("SansM", t_ * k); tr_ = 6 * k; ws = [_ancho(dr, l_, fo, tr_) for l_ in lineas]; w_ = max(ws); h_ = fo.size * 1.2 * len(lineas)
+                    for _, cx, cy in pts:
+                        if not pg.buffer(6 * k).contains(box(cx - w_ / 2, cy - h_ / 2, cx + w_ / 2, cy + h_ / 2)): continue
+                        r_ = poner(cx - w_ / 2, cy - h_ / 2, w_, h_, [(0, 0)], margen=4)
+                        if not r_: continue
+                        ocup.append(r_[2])
+                        for j_, l_ in enumerate(lineas):
+                            _txt(dr, (cx - ws[j_] / 2, cy - h_ / 2 + j_ * fo.size * 1.2), l_, fo, COL_M, tr=tr_, halo=halo, hw=hw)
+                        hecho = True; break
+                    if hecho: break
+            except Exception as e:
+                print("  municipio omitido:", nm, repr(e)[:80])
 
     # ---- cimas (cursiva + altitud debajo; las tres más altas, más grandes) ----
     if n_cimas:
